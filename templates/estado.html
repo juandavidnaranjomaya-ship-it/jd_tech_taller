@@ -64,6 +64,9 @@
                     <p><strong>Cliente:</strong> {{ orden.cliente }} (Tel: {{ orden.telefono }})</p>
                     <p><strong>Dispositivo:</strong> {{ orden.equipo }}</p>
                     <p><strong>Falla reportada:</strong> {{ orden.problema }}</p>
+                    {% if orden.observaciones %}
+                    <p><strong>Observaciones:</strong> {{ orden.observaciones }}</p>
+                    {% endif %}
                 </div>
                 {% if orden.estado == 'Reparado' %}
                 <div class="mt-3 p-3 bg-[#0b0f19] rounded-xl border border-slate-800 text-[11px] text-amber-400 font-medium">
