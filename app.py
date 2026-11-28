@@ -1,4 +1,5 @@
 import os
+import json
 from datetime import datetime
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from werkzeug.utils import secure_filename
@@ -10,25 +11,43 @@ UPLOAD_FOLDER = 'static/uploads'
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 
-# Base de datos simulada en memoria usando la cédula como clave principal
-ordenes_db = [
-    {
-        "cedula": "1015074219",
-        "cliente": "Eliana Maya",
-        "telefono": "313 5760462",
-        "equipo": "Samsung A34",
-        "imei": "3534343332",
-        "problema": "Cambio de pantalla",
-        "costo_rep": "50000",
-        "costo_total": "120000",
-        "ganancia": 70000,
-        "estado": "Reparado",
-        "fecha_ingreso": "10/11/2026",
-        "fecha_reparacion": "13/11/2026",
-        "dias_restantes": 27,
-        "foto": ""
-    }
-]
+DATA_FILE = 'ordenes.json'
+
+def cargar_ordenes():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return [
+        {
+            "cedula": "1015074219",
+            "cliente": "Eliana Maya",
+            "telefono": "313 5760462",
+            "equipo": "Samsung A34",
+            "imei": "3534343332",
+            "problema": "Cambio de pantalla",
+            "costo_rep": "50000",
+            "costo_total": "120000",
+            "ganancia": 70000,
+            "estado": "Reparado",
+            "fecha_ingreso": "10/11/2026",
+            "fecha_reparacion": "13/11/2026",
+            "dias_restantes": 27,
+            "observaciones": "Equipo entregado con mica protectora de obsequio.",
+            "foto": ""
+        }
+    ]
+
+def guardar_ordenes(ordenes):
+    try:
+        with open(DATA_FILE, 'w', encoding='utf-8') as f:
+            json.dump(ordenes, f, ensure_ascii=False, indent=4)
+    except Exception as e:
+        print(f"Error al guardar datos: {e}")
+
+ordenes_db = cargar_ordenes()
 
 @app.route('/')
 def index():
@@ -68,10 +87,13 @@ def admin_panel():
     
     hoy = datetime.now().date()
     for o in ordenes_db:
-        if o['estado'] == 'Reparado' and o.get('fecha_rep_obj'):
-            f_rep = o['fecha_rep_obj']
-            dias_pasados = (hoy - f_rep).days
-            o['dias_restantes'] = max(0, 30 - dias_pasados)
+        if o['estado'] == 'Reparado' and o.get('fecha_rep_obj_str'):
+            try:
+                f_rep = datetime.strptime(o['fecha_rep_obj_str'], '%Y-%m-%d').date()
+                dias_pasados = (hoy - f_rep).days
+                o['dias_restantes'] = max(0, 30 - dias_pasados)
+            except:
+                o['dias_restantes'] = 30
         elif o['estado'] != 'Reparado':
             o['dias_restantes'] = '-'
 
@@ -86,6 +108,7 @@ def crear_orden():
         telefono = request.form.get('telefono', '').strip()
         equipo = request.form.get('equipo', '').strip()
         imei = request.form.get('imei', 'N/A').strip()
+        observaciones = request.form.get('observaciones', '').strip()
         
         problema_sel = request.form.get('problema', '').strip()
         problema_otro = request.form.get('problema_otro', '').strip()
@@ -106,7 +129,7 @@ def crear_orden():
                 file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
                 foto_filename = filename
 
-        # Si se esta editando una orden existente mediante la cedula original
+        global ordenes_db
         if cedula_original:
             for o in ordenes_db:
                 if o['cedula'] == cedula_original:
@@ -120,11 +143,11 @@ def crear_orden():
                     o['costo_rep'] = str(costo_rep)
                     o['costo_total'] = str(costo_total)
                     o['ganancia'] = ganancia
+                    o['observaciones'] = observaciones
                     if foto_filename:
                         o['foto'] = foto_filename
             flash(f"Orden de la cedula {cedula} actualizada correctamente", "success")
         else:
-            # Validar si ya existe la cedula
             for o in ordenes_db:
                 if o['cedula'] == cedula:
                     flash(f"Ya existe una orden registrada con la cedula {cedula}", "danger")
@@ -144,12 +167,15 @@ def crear_orden():
                 "estado": "Recibido",
                 "fecha_ingreso": fecha_ingreso_str,
                 "fecha_reparacion": "Pendiente",
-                "fecha_rep_obj": None,
+                "fecha_rep_obj_str": None,
                 "dias_restantes": '-',
+                "observaciones": observaciones,
                 "foto": foto_filename
             }
             ordenes_db.append(nueva_orden)
             flash(f"Orden registrada con exito para la cedula {cedula}", "success")
+        
+        guardar_ordenes(ordenes_db)
         
         if session.get('admin'):
             return redirect(url_for('admin_panel'))
@@ -163,16 +189,18 @@ def actualizar_masivo():
         return redirect(url_for('login_admin'))
     
     try:
+        global ordenes_db
         for o in ordenes_db:
             ced = o['cedula']
             nuevo_estado = request.form.get(f'estado_{ced}')
             if nuevo_estado:
                 if nuevo_estado == 'Reparado' and o['estado'] != 'Reparado':
                     o['fecha_reparacion'] = datetime.now().strftime('%d/%m/%Y %H:%M')
-                    o['fecha_rep_obj'] = datetime.now().date()
+                    o['fecha_rep_obj_str'] = datetime.now().strftime('%Y-%m-%d')
                     o['dias_restantes'] = 30
                 o['estado'] = nuevo_estado
                 
+        guardar_ordenes(ordenes_db)
         flash("Estados actualizados correctamente", "success")
     except Exception as e:
         flash(f"Error al actualizar: {e}", "danger")
@@ -186,8 +214,21 @@ def eliminar_orden(cedula):
     
     global ordenes_db
     ordenes_db = [o for o in ordenes_db if o['cedula'] != cedula]
+    guardar_ordenes(ordenes_db)
     flash(f"Orden de la cedula {cedula} eliminada correctamente", "success")
     return redirect(url_for('admin_panel'))
+
+@app.route('/informe/<string:cedula>')
+def informe(cedula):
+    if not session.get('admin'):
+        return redirect(url_for('login_admin'))
+    
+    orden = next((o for o in ordenes_db if o['cedula'] == cedula), None)
+    if not orden:
+        flash("Orden no encontrada", "danger")
+        return redirect(url_for('admin_panel'))
+        
+    return render_template('informe.html', orden=orden)
 
 @app.route('/logout', methods=['GET'])
 def logout():
